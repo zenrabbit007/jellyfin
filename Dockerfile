@@ -1,9 +1,10 @@
-# Builds the Jellyfin server from this repository (zenrabbit007/jellyfin) and
-# the Jellyfin web client from the zenrabbit007/jellyfin-web fork, packaged on
-# the LinuxServer Jellyfin base image (keeps bundled ffmpeg, fonts and init).
+# Generic Jellyfin fork image: builds the Jellyfin server from this repository
+# (zenrabbit007/jellyfin) and the Jellyfin web client from the
+# zenrabbit007/jellyfin-web fork, packaged on the LinuxServer Jellyfin base
+# image (keeps bundled ffmpeg, fonts and init).
 #
 # Build from the jellyfin-server repository root:
-#   docker build -t jellyfin-reels:13 .
+#   docker build -t jellyfin:fork .
 #
 # Web fork overrides:
 #   --build-arg JELLYFIN_WEB_REPO=https://github.com/zenrabbit007/jellyfin-web.git
