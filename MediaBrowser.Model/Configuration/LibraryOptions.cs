@@ -55,6 +55,10 @@ namespace MediaBrowser.Model.Configuration
 
         public bool ExtractTrickplayImagesDuringLibraryScan { get; set; }
 
+        public bool EnableReelExtraction { get; set; }
+
+        public bool ExtractReelsDuringLibraryScan { get; set; }
+
         public MediaPathInfo[] PathInfos { get; set; }
 
         public bool SaveLocalMetadata { get; set; }

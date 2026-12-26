@@ -71,6 +71,7 @@ public static class ConfigurationMapper
             ParallelImageEncodingLimit = config.ParallelImageEncodingLimit,
             CastReceiverApplications = config.CastReceiverApplications,
             TrickplayOptions = config.TrickplayOptions,
+            ReelOptions = config.ReelOptions,
             EnableLegacyAuthorization = config.EnableLegacyAuthorization,
         };
     }
@@ -137,6 +138,7 @@ public static class ConfigurationMapper
             ParallelImageEncodingLimit = dto.ParallelImageEncodingLimit,
             CastReceiverApplications = dto.CastReceiverApplications,
             TrickplayOptions = dto.TrickplayOptions,
+            ReelOptions = dto.ReelOptions,
             EnableLegacyAuthorization = dto.EnableLegacyAuthorization,
         };
     }

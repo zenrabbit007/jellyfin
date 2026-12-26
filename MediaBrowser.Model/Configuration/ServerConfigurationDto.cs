@@ -123,5 +123,7 @@ public class ServerConfigurationDto
 
     public TrickplayOptions TrickplayOptions { get; set; } = null!;
 
+    public ReelOptions ReelOptions { get; set; } = null!;
+
     public bool EnableLegacyAuthorization { get; set; }
 }

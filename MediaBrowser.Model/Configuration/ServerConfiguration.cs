@@ -295,6 +295,12 @@ public class ServerConfiguration : BaseApplicationConfiguration
     public TrickplayOptions TrickplayOptions { get; set; } = new TrickplayOptions();
 
     /// <summary>
+    /// Gets or sets the highlight reel options.
+    /// </summary>
+    /// <value>The highlight reel options.</value>
+    public ReelOptions ReelOptions { get; set; } = new ReelOptions();
+
+    /// <summary>
     /// Gets or sets a value indicating whether old authorization methods are allowed.
     /// </summary>
     public bool EnableLegacyAuthorization { get; set; }
