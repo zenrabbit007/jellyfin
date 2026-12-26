@@ -57,6 +57,6 @@ public class ReelController : BaseJellyfinApiController
             return NotFound();
         }
 
-        return PhysicalFile(path, "video/webm", enableRangeProcessing: true);
+        return new PhysicalFileResult(path, "video/webm") { EnableRangeProcessing = true };
     }
 }
