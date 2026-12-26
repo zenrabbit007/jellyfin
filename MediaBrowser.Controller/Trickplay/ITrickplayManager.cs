@@ -84,6 +84,16 @@ public interface ITrickplayManager
     Task<string> GetTrickplayTilePathAsync(BaseItem item, int width, int index, bool saveWithMedia);
 
     /// <summary>
+    /// Gets the recorded source timestamp of each trick play thumbnail, when available.
+    /// </summary>
+    /// <param name="item">The item.</param>
+    /// <param name="width">The width of a single thumbnail.</param>
+    /// <param name="saveWithMedia">Whether or not the tiles are stored next to the media file.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>The thumbnail source timestamps in milliseconds, or null when the item has no keyframe sidecar.</returns>
+    Task<IReadOnlyList<long>?> GetKeyframeTimestampsAsync(BaseItem item, int width, bool saveWithMedia, CancellationToken cancellationToken);
+
+    /// <summary>
     /// Gets the path to a trick play tile image.
     /// </summary>
     /// <param name="item">The item.</param>

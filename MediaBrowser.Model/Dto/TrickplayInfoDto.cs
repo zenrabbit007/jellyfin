@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using Jellyfin.Database.Implementations.Entities;
 
 namespace MediaBrowser.Model.Dto;
@@ -12,7 +13,8 @@ public record TrickplayInfoDto
     /// Initializes a new instance of the <see cref="TrickplayInfoDto"/> class.
     /// </summary>
     /// <param name="info">The trick play info.</param>
-    public TrickplayInfoDto(TrickplayInfo info)
+    /// <param name="keyframeTimestampsMs">Source timestamp of each thumbnail when generated from keyframes.</param>
+    public TrickplayInfoDto(TrickplayInfo info, IReadOnlyList<long>? keyframeTimestampsMs = null)
     {
         ArgumentNullException.ThrowIfNull(info);
 
@@ -23,6 +25,7 @@ public record TrickplayInfoDto
         ThumbnailCount = info.ThumbnailCount;
         Interval = info.Interval;
         Bandwidth = info.Bandwidth;
+        KeyframeTimestampsMs = keyframeTimestampsMs;
     }
 
     /// <summary>
@@ -59,4 +62,10 @@ public record TrickplayInfoDto
     /// Gets the peak bandwidth usage in bits per second.
     /// </summary>
     public int Bandwidth { get; init; }
+
+    /// <summary>
+    /// Gets the source timestamp in milliseconds of each thumbnail when the
+    /// server generated trickplay from keyframes. Null for exact-interval tiles.
+    /// </summary>
+    public IReadOnlyList<long>? KeyframeTimestampsMs { get; init; }
 }

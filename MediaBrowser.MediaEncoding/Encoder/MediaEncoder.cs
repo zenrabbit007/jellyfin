@@ -593,6 +593,66 @@ namespace MediaBrowser.MediaEncoding.Encoder
         }
 
         /// <inheritdoc />
+        public async Task<IReadOnlyList<long>> GetKeyframeTimestampsAsync(string inputFile, CancellationToken cancellationToken)
+        {
+            var process = new Process
+            {
+                StartInfo = new ProcessStartInfo
+                {
+                    CreateNoWindow = true,
+                    UseShellExecute = false,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true,
+                    StandardOutputEncoding = Encoding.UTF8,
+                    StandardErrorEncoding = Encoding.UTF8,
+                    FileName = _ffprobePath,
+                    WindowStyle = ProcessWindowStyle.Hidden,
+                    ErrorDialog = false
+                },
+                EnableRaisingEvents = true
+            };
+            var info = process.StartInfo;
+            info.ArgumentList.Add("-v");
+            info.ArgumentList.Add("error");
+            info.ArgumentList.Add("-select_streams");
+            info.ArgumentList.Add("v:0");
+            info.ArgumentList.Add("-skip_frame");
+            info.ArgumentList.Add("nokey");
+            info.ArgumentList.Add("-show_entries");
+            info.ArgumentList.Add("frame=pts_time");
+            info.ArgumentList.Add("-of");
+            info.ArgumentList.Add("csv=p=0");
+            info.ArgumentList.Add(inputFile);
+
+            _logger.LogDebug("Starting {ProcessFileName} with args {ProcessArgs}", _ffprobePath, string.Join(' ', info.ArgumentList));
+
+            using var processWrapper = new ProcessWrapper(process, this);
+            StartProcess(processWrapper);
+            var stdoutTask = process.StandardOutput.ReadToEndAsync(cancellationToken);
+            var stderrTask = process.StandardError.ReadToEndAsync(cancellationToken);
+            await process.WaitForExitAsync(cancellationToken).ConfigureAwait(false);
+            var stdout = await stdoutTask.ConfigureAwait(false);
+            var stderr = await stderrTask.ConfigureAwait(false);
+            if (process.ExitCode != 0)
+            {
+                throw new FfmpegException($"ffprobe keyframe detection failed: {stderr}");
+            }
+
+            var timestamps = new List<long>();
+            foreach (var rawLine in stdout.Split(['\n', '\r'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            {
+                var value = rawLine.Trim().TrimEnd(',');
+                if (double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var seconds) && seconds >= 0)
+                {
+                    timestamps.Add((long)Math.Round(seconds * 1000d));
+                }
+            }
+
+            timestamps.Sort();
+            return timestamps;
+        }
+
+        /// <inheritdoc />
         public Task<string> ExtractAudioImage(string path, int? imageStreamIndex, CancellationToken cancellationToken)
         {
             var mediaSource = new MediaSourceInfo

@@ -192,6 +192,14 @@ namespace MediaBrowser.Controller.MediaEncoding
             CancellationToken cancellationToken);
 
         /// <summary>
+        /// Probes the video stream keyframe timestamps in milliseconds.
+        /// </summary>
+        /// <param name="inputFile">The input file.</param>
+        /// <param name="cancellationToken">The cancellation token.</param>
+        /// <returns>Sorted keyframe timestamps relative to the start of the file, in milliseconds.</returns>
+        Task<IReadOnlyList<long>> GetKeyframeTimestampsAsync(string inputFile, CancellationToken cancellationToken);
+
+        /// <summary>
         /// Gets the media info.
         /// </summary>
         /// <param name="request">The request.</param>

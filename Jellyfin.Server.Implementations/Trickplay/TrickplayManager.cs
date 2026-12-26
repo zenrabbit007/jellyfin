@@ -4,6 +4,7 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
@@ -44,6 +45,7 @@ public partial class TrickplayManager : ITrickplayManager
 
     private static readonly AsyncNonKeyedLocker _resourcePool = new(1);
     private static readonly string[] _trickPlayImgExtensions = [".jpg"];
+    private const string KeyframeSidecarFileName = "keyframes.json";
 
     /// <summary>
     /// Initializes a new instance of the <see cref="TrickplayManager"/> class.
@@ -437,7 +439,7 @@ public partial class TrickplayManager : ITrickplayManager
                 // Import existing trick play tiles
                 if (!replace && outputDir.Exists)
                 {
-                    var existingFiles = outputDir.GetFiles();
+                    var existingFiles = outputDir.GetFiles("*.jpg");
                     if (existingFiles.Length > 0)
                     {
                         var hasTrickplayResolution = await HasTrickplayResolutionAsync(video.Id, actualWidth).ConfigureAwait(false);
@@ -546,6 +548,14 @@ public partial class TrickplayManager : ITrickplayManager
                     {
                         trickPlayInfo.ItemId = video.Id;
                         await SaveTrickplayInfo(trickPlayInfo).ConfigureAwait(false);
+                        if (options.EnableKeyFrameOnlyExtraction)
+                        {
+                            await WriteKeyframeSidecarAsync(mediaPath, outputDir.FullName, images.Count, options.Interval, cancellationToken).ConfigureAwait(false);
+                        }
+                        else
+                        {
+                            DeleteKeyframeSidecar(outputDir.FullName);
+                        }
 
                         _logger.LogInformation("Finished creation of trick play files for {0}", mediaPath);
                     }
@@ -791,6 +801,138 @@ public partial class TrickplayManager : ITrickplayManager
         }
 
         return string.Empty;
+    }
+
+    /// <inheritdoc />
+    public async Task<IReadOnlyList<long>?> GetKeyframeTimestampsAsync(BaseItem item, int width, bool saveWithMedia, CancellationToken cancellationToken)
+    {
+        var trickPlayResolutions = await GetTrickplayResolutions(item.Id).ConfigureAwait(false);
+        if (trickPlayResolutions is null || !trickPlayResolutions.TryGetValue(width, out var info))
+        {
+            return null;
+        }
+
+        var path = Path.Combine(
+            GetTrickplayDirectory(item, info.TileWidth, info.TileHeight, width, saveWithMedia),
+            KeyframeSidecarFileName);
+        if (!File.Exists(path))
+        {
+            return null;
+        }
+
+        try
+        {
+            var sidecar = JsonSerializer.Deserialize<TrickplayKeyframeSidecar>(await File.ReadAllTextAsync(path, cancellationToken).ConfigureAwait(false));
+            return sidecar?.TimestampsMs;
+        }
+        catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException)
+        {
+            _logger.LogWarning(ex, "Unable to read trickplay keyframe timestamps at {Path}", path);
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Maps each trickplay thumbnail slot to the nearest source keyframe timestamp.
+    /// </summary>
+    /// <param name="keyframesMs">Sorted source keyframe timestamps in milliseconds.</param>
+    /// <param name="thumbnailCount">Number of extracted trickplay thumbnails.</param>
+    /// <param name="intervalMs">Trickplay interval in milliseconds.</param>
+    /// <returns>One source keyframe timestamp per thumbnail.</returns>
+    internal static long[] BuildKeyframeTimestampMap(IReadOnlyList<long> keyframesMs, int thumbnailCount, int intervalMs)
+    {
+        if (keyframesMs.Count == 0 || thumbnailCount <= 0 || intervalMs <= 0)
+        {
+            return [];
+        }
+
+        var result = new long[thumbnailCount];
+        for (var i = 0; i < thumbnailCount; i++)
+        {
+            var nominal = (long)i * intervalMs;
+            var index = LowerBound(keyframesMs, nominal);
+            var chosen = long.MaxValue;
+            if (index < keyframesMs.Count)
+            {
+                chosen = keyframesMs[index];
+            }
+
+            if (index > 0)
+            {
+                var previous = keyframesMs[index - 1];
+                if (chosen == long.MaxValue || Math.Abs(previous - nominal) <= Math.Abs(chosen - nominal))
+                {
+                    chosen = previous;
+                }
+            }
+
+            result[i] = chosen;
+        }
+
+        return result;
+    }
+
+    private static int LowerBound(IReadOnlyList<long> values, long target)
+    {
+        var low = 0;
+        var high = values.Count;
+        while (low < high)
+        {
+            var mid = low + ((high - low) / 2);
+            if (values[mid] < target)
+            {
+                low = mid + 1;
+            }
+            else
+            {
+                high = mid;
+            }
+        }
+
+        return low;
+    }
+
+    private async Task WriteKeyframeSidecarAsync(string mediaPath, string outputDir, int thumbnailCount, int intervalMs, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var keyframes = await _mediaEncoder.GetKeyframeTimestampsAsync(mediaPath, cancellationToken).ConfigureAwait(false);
+            if (keyframes.Count == 0)
+            {
+                _logger.LogDebug("No keyframe timestamps returned for {Path}; skipping trickplay keyframe sidecar", mediaPath);
+                return;
+            }
+
+            var sidecar = new TrickplayKeyframeSidecar
+            {
+                Version = 1,
+                Interval = intervalMs,
+                TimestampsMs = BuildKeyframeTimestampMap(keyframes, thumbnailCount, intervalMs)
+            };
+            var json = JsonSerializer.Serialize(sidecar);
+            await File.WriteAllTextAsync(Path.Combine(outputDir, KeyframeSidecarFileName), json, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            // The timestamps are optional metadata. Never fail trickplay generation because the probe failed.
+            _logger.LogWarning(ex, "Could not write trickplay keyframe timestamps for {Path}", mediaPath);
+        }
+    }
+
+    private static void DeleteKeyframeSidecar(string outputDir)
+    {
+        var path = Path.Combine(outputDir, KeyframeSidecarFileName);
+        if (File.Exists(path))
+        {
+            File.Delete(path);
+        }
+    }
+
+    private sealed class TrickplayKeyframeSidecar
+    {
+        public int Version { get; set; }
+        public int Interval { get; set; }
+        public long[] TimestampsMs { get; set; } = [];
     }
 
     /// <inheritdoc />

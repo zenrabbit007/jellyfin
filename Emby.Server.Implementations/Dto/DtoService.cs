@@ -6,6 +6,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Threading;
 using Jellyfin.Data;
 using Jellyfin.Data.Enums;
 using Jellyfin.Database.Implementations.Entities;
@@ -1454,11 +1455,14 @@ namespace Emby.Server.Implementations.Dto
                 if (options.ContainsField(ItemFields.Trickplay))
                 {
                     var trickPlay = _trickPlayManager.GetTrickplayManifest(item).GetAwaiter().GetResult();
+                    var saveWithMedia = _libraryManager.GetLibraryOptions(item)?.SaveTrickplayWithMedia ?? false;
                     dto.Trickplay = trickPlay.ToDictionary(
                         mediaStream => mediaStream.Key,
                         mediaStream => mediaStream.Value.ToDictionary(
                             width => width.Key,
-                            width => new TrickplayInfoDto(width.Value)));
+                            width => new TrickplayInfoDto(
+                                width.Value,
+                                _trickPlayManager.GetKeyframeTimestampsAsync(item, width.Key, saveWithMedia, CancellationToken.None).GetAwaiter().GetResult())));
                 }
 
                 dto.ExtraType = video.ExtraType;
