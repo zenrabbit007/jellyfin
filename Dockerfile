@@ -3,7 +3,7 @@
 # the LinuxServer Jellyfin base image (keeps bundled ffmpeg, fonts and init).
 #
 # Build from the jellyfin-server repository root:
-#   docker build -f Dockerfile.reels -t jellyfin-reels:13 .
+#   docker build -t jellyfin-reels:13 .
 #
 # Web fork overrides:
 #   --build-arg JELLYFIN_WEB_REPO=https://github.com/zenrabbit007/jellyfin-web.git
