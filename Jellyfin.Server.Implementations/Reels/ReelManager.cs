@@ -61,33 +61,32 @@ public class ReelManager : IReelManager
         }
 
         var version = GetVersion();
-        var directory = Path.GetDirectoryName(item.Path);
-        if (string.IsNullOrEmpty(directory))
+        var libraryOptions = _libraryManager.GetLibraryOptions(item) ?? new LibraryOptions();
+        var mediaPath = GetMediaReelPath(item, libraryOptions, version);
+        var internalPath = GetInternalReelPath(item, version);
+        if (libraryOptions.SaveReelsWithMedia)
         {
-            return null;
+            if (IsComplete(mediaPath))
+            {
+                return mediaPath;
+            }
+
+            if (IsComplete(internalPath))
+            {
+                return internalPath;
+            }
         }
-
-        var current = directory;
-        for (var depth = 0; depth < 16; depth++)
+        else
         {
-            var relative = Path.GetRelativePath(current, item.Path);
-            var relativeReel = Path.ChangeExtension(relative, ".webm");
-            if (!string.IsNullOrEmpty(relativeReel))
+            if (IsComplete(internalPath))
             {
-                var candidate = Path.Combine(current, ".reels", version, relativeReel);
-                if (File.Exists(candidate))
-                {
-                    return candidate;
-                }
+                return internalPath;
             }
 
-            var parent = Path.GetDirectoryName(current);
-            if (string.IsNullOrEmpty(parent) || parent == current)
+            if (IsComplete(mediaPath))
             {
-                break;
+                return mediaPath;
             }
-
-            current = parent;
         }
 
         return null;
@@ -125,6 +124,25 @@ public class ReelManager : IReelManager
             if (!replace && IsComplete(finalPath))
             {
                 return;
+            }
+
+            if (!replace)
+            {
+                var alternatePath = libraryOptions.SaveReelsWithMedia
+                    ? GetInternalReelPath(video, version)
+                    : GetMediaReelPath(video, libraryOptions, version);
+                if (!string.IsNullOrEmpty(alternatePath) && IsComplete(alternatePath))
+                {
+                    var targetDirectory = Path.GetDirectoryName(finalPath);
+                    if (!string.IsNullOrEmpty(targetDirectory))
+                    {
+                        Directory.CreateDirectory(targetDirectory);
+                    }
+
+                    MoveReelFile(alternatePath, finalPath);
+                    _logger.LogInformation("Moved reel for {Path} -> {Output}", video.Path, finalPath);
+                    return;
+                }
             }
 
             var mediaInfo = await _mediaEncoder.GetMediaInfo(
@@ -202,14 +220,32 @@ public class ReelManager : IReelManager
         }
     }
 
+    private static void MoveReelFile(string source, string destination)
+    {
+        try
+        {
+            File.Move(source, destination, true);
+        }
+        catch (IOException)
+        {
+            File.Copy(source, destination, true);
+            File.Delete(source);
+        }
+    }
+
     private string GetVersion(ReelOptions? options = null)
     {
         var version = (options ?? _config.Configuration.ReelOptions).Version;
         return string.IsNullOrWhiteSpace(version) ? "v1" : version;
     }
 
-    private static bool IsComplete(string path)
+    private static bool IsComplete(string? path)
     {
+        if (string.IsNullOrEmpty(path))
+        {
+            return false;
+        }
+
         try
         {
             var info = new FileInfo(path);
@@ -223,22 +259,47 @@ public class ReelManager : IReelManager
 
     private string? GetOutputPath(Video video, LibraryOptions libraryOptions, string version)
     {
-        var root = FindLibraryRoot(video, libraryOptions);
+        if (libraryOptions.SaveReelsWithMedia)
+        {
+            var mediaPath = GetMediaReelPath(video, libraryOptions, version);
+            if (!string.IsNullOrEmpty(mediaPath))
+            {
+                return mediaPath;
+            }
+        }
+
+        return GetInternalReelPath(video, version);
+    }
+
+    private string GetInternalReelPath(BaseItem item, string version)
+    {
+        var id = item.Id.ToString("D", CultureInfo.InvariantCulture);
+        return Path.Combine(_config.ApplicationPaths.DataPath, "reels", version, id[..2], id + ".webm");
+    }
+
+    private string? GetMediaReelPath(BaseItem item, LibraryOptions libraryOptions, string version)
+    {
+        if (string.IsNullOrEmpty(item.Path))
+        {
+            return null;
+        }
+
+        var root = FindLibraryRoot(item, libraryOptions);
         if (string.IsNullOrEmpty(root))
         {
             return null;
         }
 
-        var relative = Path.GetRelativePath(root, video.Path);
+        var relative = Path.GetRelativePath(root, item.Path);
         if (relative.StartsWith("..", StringComparison.Ordinal) || Path.IsPathRooted(relative))
         {
-            root = Path.GetDirectoryName(video.Path);
+            root = Path.GetDirectoryName(item.Path);
             if (string.IsNullOrEmpty(root))
             {
                 return null;
             }
 
-            relative = Path.GetRelativePath(root, video.Path);
+            relative = Path.GetRelativePath(root, item.Path);
         }
 
         var relativeReel = Path.ChangeExtension(relative, ".webm");
@@ -247,9 +308,14 @@ public class ReelManager : IReelManager
             : Path.Combine(root, ".reels", version, relativeReel);
     }
 
-    private static string? FindLibraryRoot(Video video, LibraryOptions libraryOptions)
+    private static string? FindLibraryRoot(BaseItem item, LibraryOptions libraryOptions)
     {
-        var path = video.Path;
+        var path = item.Path;
+        if (string.IsNullOrEmpty(path))
+        {
+            return null;
+        }
+
         string? best = null;
         foreach (var info in libraryOptions.PathInfos ?? Array.Empty<MediaPathInfo>())
         {

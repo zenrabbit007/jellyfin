@@ -29,6 +29,7 @@ namespace MediaBrowser.Model.Configuration
             SaveSubtitlesWithMedia = true;
             SaveLyricsWithMedia = false;
             SaveTrickplayWithMedia = false;
+            SaveReelsWithMedia = true;
             PathInfos = Array.Empty<MediaPathInfo>();
             EnableAutomaticSeriesGrouping = true;
             SeasonZeroDisplayName = "Specials";
@@ -119,6 +120,8 @@ namespace MediaBrowser.Model.Configuration
 
         [DefaultValue(false)]
         public bool SaveTrickplayWithMedia { get; set; }
+
+        public bool SaveReelsWithMedia { get; set; }
 
         public string[] DisabledLyricFetchers { get; set; }
 
