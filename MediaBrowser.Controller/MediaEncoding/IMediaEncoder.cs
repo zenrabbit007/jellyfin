@@ -174,8 +174,8 @@ namespace MediaBrowser.Controller.MediaEncoding
         /// <param name="enableKeyFrameOnlyExtraction">Whether to only extract key frames.</param>
         /// <param name="encodingHelper">EncodingHelper instance.</param>
         /// <param name="cancellationToken">The cancellation token.</param>
-        /// <returns>Directory where images where extracted. A given image made before another will always be named with a lower number.</returns>
-        Task<string> ExtractVideoImagesOnIntervalAccelerated(
+        /// <returns>The extraction result. A given image made before another will always be named with a lower number.</returns>
+        Task<TrickplayImageExtractionResult> ExtractVideoImagesOnIntervalAccelerated(
             string inputFile,
             string container,
             MediaSourceInfo mediaSource,

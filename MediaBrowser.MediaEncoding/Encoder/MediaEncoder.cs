@@ -171,6 +171,12 @@ namespace MediaBrowser.MediaEncoding.Encoder
         [GeneratedRegex(@"[^\/\\]+?(\.[^\/\\\n.]+)?$")]
         private static partial Regex FfprobePathRegex();
 
+        [GeneratedRegex(@"pts_time:([0-9]+(?:\.[0-9]+)?)")]
+        private static partial Regex ShowinfoPtsTimeRegex();
+
+        [GeneratedRegex(@"(?:^|,)fps=[^,]+")]
+        private static partial Regex FpsFilterRegex();
+
         /// <summary>
         /// Run at startup to validate ffmpeg.
         /// Sets global variables FFmpegPath.
@@ -891,7 +897,7 @@ namespace MediaBrowser.MediaEncoding.Encoder
         }
 
         /// <inheritdoc />
-        public async Task<string> ExtractVideoImagesOnIntervalAccelerated(
+        public async Task<TrickplayImageExtractionResult> ExtractVideoImagesOnIntervalAccelerated(
             string inputFile,
             string container,
             MediaSourceInfo mediaSource,
@@ -1017,15 +1023,23 @@ namespace MediaBrowser.MediaEncoding.Encoder
                 }
             }
 
+            // Log the source keyframe timestamps in the same ffmpeg pass that selects the trickplay frames,
+            // so a separate full-file probe is not needed. The fps filter rewrites frame timestamps to the
+            // output grid, so showinfo has to run before fps (after hardware frames are downloaded).
+            var keyframeFilterParam = enableKeyFrameOnlyExtraction
+                ? AddShowinfoBeforeFps(filterParam)
+                : filterParam;
+
             try
             {
                 return await ExtractVideoImagesOnIntervalInternal(
                     (enableKeyFrameOnlyExtraction ? "-skip_frame nokey " : string.Empty) + inputArg,
-                    filterParam,
+                    keyframeFilterParam,
                     vidEncoder,
                     threads,
                     qualityScale,
                     priority,
+                    enableKeyFrameOnlyExtraction,
                     cancellationToken).ConfigureAwait(false);
             }
             catch (FfmpegException ex)
@@ -1038,16 +1052,105 @@ namespace MediaBrowser.MediaEncoding.Encoder
                 _logger.LogWarning(ex, "I-frame trick play extraction failed, will attempt standard way. Input: {InputFile}", inputFile);
             }
 
-            return await ExtractVideoImagesOnIntervalInternal(inputArg, filterParam, vidEncoder, threads, qualityScale, priority, cancellationToken).ConfigureAwait(false);
+            return await ExtractVideoImagesOnIntervalInternal(inputArg, filterParam, vidEncoder, threads, qualityScale, priority, false, cancellationToken).ConfigureAwait(false);
         }
 
-        private async Task<string> ExtractVideoImagesOnIntervalInternal(
+        /// <summary>
+        /// Moves the fps filter to the end of the filter chain and inserts showinfo before it.
+        /// </summary>
+        /// <param name="filterParam">The ffmpeg filter arguments.</param>
+        /// <returns>The modified filter arguments.</returns>
+        internal static string AddShowinfoBeforeFps(string filterParam)
+        {
+            if (string.IsNullOrEmpty(filterParam))
+            {
+                return filterParam;
+            }
+
+            const string Marker = "-vf \"";
+            var start = filterParam.IndexOf(Marker, StringComparison.Ordinal);
+            if (start < 0)
+            {
+                return filterParam;
+            }
+
+            start += Marker.Length;
+            var end = filterParam.LastIndexOf('"', StringComparison.Ordinal);
+            if (end <= start)
+            {
+                return filterParam;
+            }
+
+            var chain = filterParam[start..end];
+            var match = FpsFilterRegex().Match(chain);
+            if (!match.Success)
+            {
+                return filterParam;
+            }
+
+            var fpsFilter = match.Value.TrimStart(',');
+            var before = chain[..match.Index];
+            var after = chain[(match.Index + match.Length)..];
+            var remaining = (before.TrimEnd(',') + after).Trim(',');
+            var newChain = string.IsNullOrEmpty(remaining)
+                ? $"showinfo,{fpsFilter}"
+                : $"{remaining},showinfo,{fpsFilter}";
+
+            return string.Concat(filterParam.AsSpan(0, start), newChain, filterParam.AsSpan(end));
+        }
+
+        private static async Task ReadKeyframeTimestampsAsync(
+            Process process,
+            List<long> timestamps,
+            Queue<string> stderrTail,
+            CancellationToken cancellationToken)
+        {
+            const int TailLength = 20;
+            try
+            {
+                string line;
+                while ((line = await process.StandardError.ReadLineAsync(cancellationToken).ConfigureAwait(false)) is not null)
+                {
+                    if (line.Contains("Parsed_showinfo", StringComparison.Ordinal))
+                    {
+                        var match = ShowinfoPtsTimeRegex().Match(line);
+                        if (match.Success
+                            && double.TryParse(match.Groups[1].Value, NumberStyles.Float, CultureInfo.InvariantCulture, out var seconds)
+                            && seconds >= 0)
+                        {
+                            timestamps.Add((long)Math.Round(seconds * 1000d));
+                        }
+
+                        continue;
+                    }
+
+                    if (stderrTail.Count == TailLength)
+                    {
+                        stderrTail.Dequeue();
+                    }
+
+                    stderrTail.Enqueue(line);
+                }
+            }
+            catch (OperationCanceledException)
+            {
+            }
+            catch (IOException)
+            {
+            }
+            catch (ObjectDisposedException)
+            {
+            }
+        }
+
+        private async Task<TrickplayImageExtractionResult> ExtractVideoImagesOnIntervalInternal(
             string inputArg,
             string filterParam,
             string vidEncoder,
             int? outputThreads,
             int? qualityScale,
             ProcessPriorityClass? priority,
+            bool captureKeyframeTimestamps,
             CancellationToken cancellationToken)
         {
             if (string.IsNullOrWhiteSpace(inputArg))
@@ -1089,7 +1192,7 @@ namespace MediaBrowser.MediaEncoding.Encoder
             // Final command arguments
             var args = string.Format(
                 CultureInfo.InvariantCulture,
-                "-loglevel error {0} -an -sn {1} -threads {2} -c:v {3} {4}{5}{6}-f {7} \"{8}\"",
+                "-loglevel {9} {0} -an -sn {1} -threads {2} -c:v {3} {4}{5}{6}-f {7} \"{8}\"",
                 inputArg,
                 filterParam,
                 outputThreads.GetValueOrDefault(_threads),
@@ -1098,7 +1201,8 @@ namespace MediaBrowser.MediaEncoding.Encoder
                 vidEncoder.Contains("videotoolbox", StringComparison.InvariantCultureIgnoreCase) ? "-allow_sw 1 " : string.Empty, // allow_sw fallback for some intel macs
                 EncodingHelper.GetVideoSyncOption("0", EncoderVersion).Trim() + " ", // passthrough timestamp
                 "image2",
-                outputPath);
+                outputPath,
+                captureKeyframeTimestamps ? "info" : "error");
 
             // Start ffmpeg process
             var process = new Process
@@ -1115,8 +1219,18 @@ namespace MediaBrowser.MediaEncoding.Encoder
                 EnableRaisingEvents = true
             };
 
+            if (captureKeyframeTimestamps)
+            {
+                process.StartInfo.RedirectStandardError = true;
+                process.StartInfo.StandardErrorEncoding = Encoding.UTF8;
+            }
+
             var processDescription = string.Format(CultureInfo.InvariantCulture, "{0} {1}", process.StartInfo.FileName, process.StartInfo.Arguments);
             _logger.LogInformation("Trickplay generation: {ProcessDescription}", processDescription);
+
+            Task stderrTask = null;
+            var keyframeTimestamps = new List<long>();
+            var stderrTail = new Queue<string>(20);
 
             using (var processWrapper = new ProcessWrapper(process, this))
             {
@@ -1125,6 +1239,11 @@ namespace MediaBrowser.MediaEncoding.Encoder
                 using (await _thumbnailResourcePool.LockAsync(cancellationToken).ConfigureAwait(false))
                 {
                     StartProcess(processWrapper);
+
+                    if (captureKeyframeTimestamps)
+                    {
+                        stderrTask = ReadKeyframeTimestampsAsync(process, keyframeTimestamps, stderrTail, cancellationToken);
+                    }
 
                     // Set process priority
                     if (priority.HasValue)
@@ -1180,6 +1299,11 @@ namespace MediaBrowser.MediaEncoding.Encoder
                     }
                 }
 
+                if (stderrTask is not null)
+                {
+                    await stderrTask.ConfigureAwait(false);
+                }
+
                 if (!ranToCompletion || processWrapper.ExitCode != 0)
                 {
                     // Cleanup temp folder here, because the targetDirectory is not returned and the cleanup for failed ffmpeg process is not possible for caller.
@@ -1193,10 +1317,17 @@ namespace MediaBrowser.MediaEncoding.Encoder
                         _logger.LogError(e, "Failed to delete ffmpeg temp directory {TargetDirectory}", targetDirectory);
                     }
 
-                    throw new FfmpegException(string.Format(CultureInfo.InvariantCulture, "ffmpeg image extraction failed for {0}", processDescription));
+                    var errorTail = stderrTail.Count > 0 ? " Stderr: " + string.Join(Environment.NewLine, stderrTail) : string.Empty;
+                    throw new FfmpegException(string.Format(CultureInfo.InvariantCulture, "ffmpeg image extraction failed for {0}.{1}", processDescription, errorTail));
                 }
 
-                return targetDirectory;
+                if (captureKeyframeTimestamps)
+                {
+                    keyframeTimestamps.Sort();
+                    return new TrickplayImageExtractionResult(targetDirectory, true, keyframeTimestamps.Distinct().ToList());
+                }
+
+                return new TrickplayImageExtractionResult(targetDirectory, false, null);
             }
         }
 

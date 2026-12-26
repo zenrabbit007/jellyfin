@@ -490,7 +490,7 @@ public partial class TrickplayManager : ITrickplayManager
                 }
 
                 _logger.LogInformation("Creating trick play files at {Width} width, for {Path} [ID: {ItemId}]", actualWidth, mediaPath, video.Id);
-                imgTempDir = await _mediaEncoder.ExtractVideoImagesOnIntervalAccelerated(
+                var extraction = await _mediaEncoder.ExtractVideoImagesOnIntervalAccelerated(
                     mediaPath,
                     container,
                     mediaSource,
@@ -505,6 +505,7 @@ public partial class TrickplayManager : ITrickplayManager
                     options.EnableKeyFrameOnlyExtraction,
                     _encodingHelper,
                     cancellationToken).ConfigureAwait(false);
+                imgTempDir = extraction.TempDirectory;
 
                 if (string.IsNullOrEmpty(imgTempDir) || !Directory.Exists(imgTempDir))
                 {
@@ -548,9 +549,9 @@ public partial class TrickplayManager : ITrickplayManager
                     {
                         trickPlayInfo.ItemId = video.Id;
                         await SaveTrickplayInfo(trickPlayInfo).ConfigureAwait(false);
-                        if (options.EnableKeyFrameOnlyExtraction)
+                        if (extraction.IsKeyFrameOnly)
                         {
-                            await WriteKeyframeSidecarAsync(mediaPath, outputDir.FullName, images.Count, options.Interval, cancellationToken).ConfigureAwait(false);
+                            await WriteKeyframeSidecarAsync(mediaPath, outputDir.FullName, images.Count, options.Interval, extraction.KeyframeTimestampsMs, cancellationToken).ConfigureAwait(false);
                         }
                         else
                         {
@@ -892,11 +893,15 @@ public partial class TrickplayManager : ITrickplayManager
         return low;
     }
 
-    private async Task WriteKeyframeSidecarAsync(string mediaPath, string outputDir, int thumbnailCount, int intervalMs, CancellationToken cancellationToken)
+    private async Task WriteKeyframeSidecarAsync(string mediaPath, string outputDir, int thumbnailCount, int intervalMs, IReadOnlyList<long>? capturedKeyframes, CancellationToken cancellationToken)
     {
         try
         {
-            var keyframes = await _mediaEncoder.GetKeyframeTimestampsAsync(mediaPath, cancellationToken).ConfigureAwait(false);
+            // Prefer the timestamps captured during the trickplay ffmpeg pass. Fall back to a
+            // separate ffprobe scan only if the generation pass did not report them.
+            var keyframes = capturedKeyframes is { Count: > 0 }
+                ? capturedKeyframes
+                : await _mediaEncoder.GetKeyframeTimestampsAsync(mediaPath, cancellationToken).ConfigureAwait(false);
             if (keyframes.Count == 0)
             {
                 _logger.LogDebug("No keyframe timestamps returned for {Path}; skipping trickplay keyframe sidecar", mediaPath);
