@@ -128,19 +128,13 @@ public class ReelManager : IReelManager
 
             if (!replace)
             {
+                // The storage option only decides where new reels are written.
+                // An existing reel in the other location is kept as-is.
                 var alternatePath = libraryOptions.SaveReelsWithMedia
                     ? GetInternalReelPath(video, version)
                     : GetMediaReelPath(video, libraryOptions, version);
-                if (!string.IsNullOrEmpty(alternatePath) && IsComplete(alternatePath))
+                if (IsComplete(alternatePath))
                 {
-                    var targetDirectory = Path.GetDirectoryName(finalPath);
-                    if (!string.IsNullOrEmpty(targetDirectory))
-                    {
-                        Directory.CreateDirectory(targetDirectory);
-                    }
-
-                    MoveReelFile(alternatePath, finalPath);
-                    _logger.LogInformation("Moved reel for {Path} -> {Output}", video.Path, finalPath);
                     return;
                 }
             }
@@ -217,19 +211,6 @@ public class ReelManager : IReelManager
         finally
         {
             Gate.Release();
-        }
-    }
-
-    private static void MoveReelFile(string source, string destination)
-    {
-        try
-        {
-            File.Move(source, destination, true);
-        }
-        catch (IOException)
-        {
-            File.Copy(source, destination, true);
-            File.Delete(source);
         }
     }
 
